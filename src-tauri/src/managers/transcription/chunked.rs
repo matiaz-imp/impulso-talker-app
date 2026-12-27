@@ -243,6 +243,9 @@ mod tests {
     #[test]
     #[ignore = "needs a model and recordings"]
     fn wait_after_stopping() {
+        // Before the model loads: loading it registers the backends its own way,
+        // and then the VAD can't start and nothing is ever cut early.
+        crate::audio_toolkit::cpu_engine::init_cpu_backends().expect("register the CPU backends");
         let path = |name: &str| {
             std::path::PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("set {name}")))
         };
