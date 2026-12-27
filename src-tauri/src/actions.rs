@@ -545,6 +545,7 @@ impl ShortcutAction for TranscribeAction {
         let expected_model = ModelTraits {
             streaming: model_supports_streaming,
             long_form: false,
+            short_runs: false,
         };
         if live_decode(expected_model, settings.long_form_chunking) != LiveDecode::None {
             tm.start_stream();

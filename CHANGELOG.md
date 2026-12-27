@@ -1,5 +1,11 @@
 # Cambios
 
+## Sin publicar
+
+- **Transcribe mientras hablas** (modelos Parakeet): la app corta en las pausas y va transcribiendo durante la grabación, así que al terminar solo queda el último tramo. Antes esperaba a que terminaras para empezar. Se apaga en _Avanzado → División de audio largo_.
+- **Sin esperas al retomar**: el modelo se despierta apenas empiezas a grabar, para que no te toque esperar si macOS lo había sacado de la memoria.
+- **Mac con Intel**: el motor de transcripción ahora usa las instrucciones rápidas del procesador (AVX2, FMA y BMI2). El instalador de Intel pide macOS 13 o superior.
+
 ## 0.2.1 — pegado y atajo más confiables
 
 - **Atajo a la primera**: si llevabas un rato sin dictar, el micrófono tardaba en abrir (~300 ms) y la app leía tu toque rápido como una tecla mantenida, cortando la grabación antes de empezar. Ahora mide el toque con la hora real en que lo hiciste.
