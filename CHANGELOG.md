@@ -1,10 +1,11 @@
 # Cambios
 
-## Sin publicar
+## 0.3.0 — transcribe mientras hablas
 
 - **Transcribe mientras hablas** (modelos Parakeet): la app corta en las pausas y va transcribiendo durante la grabación, así que al terminar solo queda el último tramo. Antes esperaba a que terminaras para empezar. Se apaga en _Avanzado → División de audio largo_.
 - **Sin esperas al retomar**: el modelo se despierta apenas empiezas a grabar, para que no te toque esperar si macOS lo había sacado de la memoria.
 - **Mac con Intel**: el motor de transcripción ahora usa las instrucciones rápidas del procesador (AVX2, FMA y BMI2). El instalador de Intel pide macOS 13 o superior.
+- **Al actualizar en Mac**: si el atajo no responde, quita Impulso Talker de _Ajustes del Sistema → Privacidad y seguridad → Accesibilidad_ con «−», agrégala de nuevo con «+» y vuelve a abrirla. macOS guarda el permiso de la versión anterior.
 
 ## 0.2.1 — pegado y atajo más confiables
 
