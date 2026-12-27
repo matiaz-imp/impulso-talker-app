@@ -111,6 +111,11 @@ bun install --frozen-lockfile
 
 paso "Compilando $APP_NAME (la primera vez tarda 12-20 minutos; el equipo se pondrá a trabajar)"
 export CMAKE_POLICY_VERSION_MINIMUM=3.5
+# En Mac con Intel, el motor de transcripción se compila por defecto sin AVX2 ni FMA
+# (para Macs anteriores a 2013) y transcribe mucho más lento. Si este Mac los tiene, se activan.
+if [ "$(uname -m)" = "x86_64" ] && [ "$(sysctl -n hw.optional.avx2_0 2>/dev/null || echo 0)" = "1" ]; then
+  export TRANSCRIBE_CMAKE_ARGS="${TRANSCRIBE_CMAKE_ARGS:--DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_BMI2=ON}"
+fi
 bun run tauri build --bundles app
 APP="$ROOT/src-tauri/target/release/bundle/macos/$APP_NAME.app"
 [ -d "$APP" ] || falla "La compilación terminó sin generar $APP."

@@ -299,6 +299,13 @@ jobs:
           #     statically linking libomp.
           echo "TRANSCRIBE_CMAKE_ARGS=-DGGML_NATIVE=OFF -DGGML_OPENMP=OFF" >> $env:GITHUB_ENV
 
+      # transcribe-cpp-sys compila para Mac Intel sin AVX2/FMA/BMI2, y en CPU eso
+      # hace la transcripción mucho más lenta. Todo Mac capaz de usar macOS 13 los
+      # tiene; src-tauri/tauri.macos-intel.conf.json exige esa versión.
+      - name: Activar AVX2 en Mac Intel
+        if: contains(inputs.platform, 'macos') && contains(inputs.target, 'x86_64')
+        run: echo "TRANSCRIBE_CMAKE_ARGS=-DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_BMI2=ON" >> "$GITHUB_ENV"
+
       # Bundle the VC++ runtime app-local so Handy starts on machines without a
       # current Microsoft redistributable. build.rs stages DLLs from these dirs
       # into transcribe-libs/, using the same VS install that compiled the code.

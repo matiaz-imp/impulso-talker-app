@@ -9,8 +9,12 @@ pub struct ModelTraits {
     /// Decodes audio incrementally as it is recorded.
     pub streaming: bool,
     /// Keeps its accuracy on audio longer than its native window in one run
-    /// (whisper today).
+    /// (whisper and Parakeet Ultra today).
     pub long_form: bool,
+    /// A run costs in proportion to its audio, so decoding in short chunks
+    /// while recording adds no work. Not true of whisper, which encodes a
+    /// full 30 s window however short the audio.
+    pub short_runs: bool,
 }
 
 impl ModelTraits {
@@ -19,6 +23,7 @@ impl ModelTraits {
         Self {
             streaming: info.capabilities.supports_streaming,
             long_form: info.supports_long_form,
+            short_runs: info.arch == "parakeet",
         }
     }
 }
@@ -31,6 +36,9 @@ pub enum LiveDecode {
     /// Long audio is cut at pauses and each chunk decoded once its cut is
     /// certain.
     Chunked,
+    /// Cut at the first good pause and decoded right away, so only the last
+    /// seconds are left when the recording stops.
+    Early,
     /// Nothing until the recording stops; then it is decoded in batch.
     None,
 }
@@ -47,10 +55,13 @@ pub enum BatchDecode {
 }
 
 /// Streaming wins: a streaming model handles long audio itself. Otherwise
-/// long audio is chunked unless the model keeps its accuracy on it.
+/// audio is chunked as early as the model allows, unless the model keeps its
+/// accuracy on long audio and short chunks would only cost more.
 pub fn live_decode(model: ModelTraits, long_form_chunking: bool) -> LiveDecode {
     if model.streaming {
         LiveDecode::Stream
+    } else if long_form_chunking && model.short_runs {
+        LiveDecode::Early
     } else if long_form_chunking && !model.long_form {
         LiveDecode::Chunked
     } else {
@@ -65,5 +76,49 @@ pub fn batch_decode(model: ModelTraits, long_form_chunking: bool) -> BatchDecode
         BatchDecode::Chunked
     } else {
         BatchDecode::Whole
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model(streaming: bool, long_form: bool, short_runs: bool) -> ModelTraits {
+        ModelTraits {
+            streaming,
+            long_form,
+            short_runs,
+        }
+    }
+
+    #[test]
+    fn live_decode_starts_as_early_as_the_model_allows() {
+        assert_eq!(
+            live_decode(model(true, false, true), true),
+            LiveDecode::Stream
+        );
+        // Parakeet, with or without its own long-form segmenter.
+        assert_eq!(
+            live_decode(model(false, true, true), true),
+            LiveDecode::Early
+        );
+        assert_eq!(
+            live_decode(model(false, false, true), true),
+            LiveDecode::Early
+        );
+        assert_eq!(
+            live_decode(model(false, false, false), true),
+            LiveDecode::Chunked
+        );
+        // Whisper.
+        assert_eq!(
+            live_decode(model(false, true, false), true),
+            LiveDecode::None
+        );
+        // Turned off in Settings.
+        assert_eq!(
+            live_decode(model(false, true, true), false),
+            LiveDecode::None
+        );
     }
 }

@@ -7,11 +7,14 @@ use log::info;
 use transcribe_cpp::Transcript;
 
 use super::{RunSetup, TranscriptionManager};
-use crate::audio_toolkit::chunking::Chunker;
+use crate::audio_toolkit::chunking::{Chunker, Cutting};
 use crate::engine_supervisor::{CancelMark, EngineError, LoadedInfo};
 use crate::language_detection::Plan;
 use crate::managers::audio::create_detector;
 use crate::settings::{AppSettings, VadBackend};
+
+/// 1 s of 16 kHz audio.
+const WARM_UP_SAMPLES: usize = 16_000;
 
 /// How a chunked decode's runs are set up: known up front (a whole clip), or
 /// once the first chunk's audio can pick the language (a live recording).
@@ -63,6 +66,7 @@ impl<'a> ChunkedDecode<'a> {
         setup: ChunkSetup,
         model_id: &str,
         backend: VadBackend,
+        cutting: Cutting,
     ) -> Self {
         // The VAD is only loaded if the audio turns out long enough to cut.
         let app_handle = tm.app_handle.clone();
@@ -71,7 +75,10 @@ impl<'a> ChunkedDecode<'a> {
             mark,
             setup,
             model_id: model_id.to_string(),
-            chunker: Chunker::new(Box::new(move || create_detector(backend, &app_handle))),
+            chunker: Chunker::new(
+                Box::new(move || create_detector(backend, &app_handle)),
+                cutting,
+            ),
             transcripts: Vec::new(),
             failure: None,
         }
@@ -86,9 +93,24 @@ impl<'a> ChunkedDecode<'a> {
         model_id: &str,
         backend: VadBackend,
     ) -> Result<(Vec<Transcript>, RunSetup), EngineError> {
-        let mut decode = Self::new(tm, mark, setup, model_id, backend);
+        let mut decode = Self::new(tm, mark, setup, model_id, backend, Cutting::Planned);
         decode.push(audio);
         decode.finish()
+    }
+
+    /// Runs the model on a moment of silence, so that its memory is paged in
+    /// before the first chunk needs it: after minutes unused, macOS may have
+    /// swapped it out, and reading it back took up to 35 s.
+    pub(super) fn warm_up(&self) {
+        let started = Instant::now();
+        let silence = vec![0.0; WARM_UP_SAMPLES];
+        match self
+            .tm
+            .run_batch(self.mark, silence, &Default::default(), &self.model_id)
+        {
+            Ok(_) => info!("Model warmed up in {:.2}s", started.elapsed().as_secs_f64()),
+            Err(e) => info!("Model warm-up failed: {}", e),
+        }
     }
 
     /// Samples pushed so far.
@@ -173,6 +195,124 @@ impl<'a> ChunkedDecode<'a> {
                     self.failure = Some(e);
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio_toolkit::chunking::join_transcripts;
+    use crate::audio_toolkit::read_wav_samples;
+    use crate::audio_toolkit::vad::SileroVad;
+    use transcribe_cpp::{Backend, Model, ModelOptions, RunOptions};
+
+    /// Words that differ between two texts (edit distance), ignoring case and
+    /// punctuation, and how many words `a` has.
+    fn word_changes(a: &str, b: &str) -> (usize, usize) {
+        let words = |text: &str| -> Vec<String> {
+            text.to_lowercase()
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|word| !word.is_empty())
+                .map(str::to_string)
+                .collect()
+        };
+        let (a, b) = (words(a), words(b));
+        let mut row: Vec<usize> = (0..=b.len()).collect();
+        for (i, x) in a.iter().enumerate() {
+            let mut diagonal = row[0];
+            row[0] = i + 1;
+            for (j, y) in b.iter().enumerate() {
+                let substituted = diagonal + usize::from(x != y);
+                diagonal = row[j + 1];
+                row[j + 1] = substituted.min(diagonal + 1).min(row[j] + 1);
+            }
+        }
+        (row[b.len()], a.len())
+    }
+
+    fn sentence_ends(text: &str) -> usize {
+        text.matches(['.', '?', '!']).count()
+    }
+
+    /// How long a dictation waits after it stops, decoding everything then or
+    /// early chunks while recording, on real recordings and a real model.
+    /// Prints only numbers, never the text. Recording time is simulated.
+    /// Run with: `HANDY_TEST_MODEL=<parakeet gguf> HANDY_TEST_WAVS=<dir>
+    /// cargo test --lib wait_after_stopping -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs a model and recordings"]
+    fn wait_after_stopping() {
+        // Before the model loads: loading it registers the backends its own way,
+        // and then the VAD can't start and nothing is ever cut early.
+        crate::audio_toolkit::cpu_engine::init_cpu_backends().expect("register the CPU backends");
+        let path = |name: &str| {
+            std::path::PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("set {name}")))
+        };
+        let model = Model::load_with(
+            path("HANDY_TEST_MODEL"),
+            &ModelOptions {
+                backend: Backend::Auto,
+                device: None,
+            },
+        )
+        .expect("load the model");
+        let mut session = model.session().expect("open a session");
+        let mut run = |pcm: &[f32]| {
+            let started = Instant::now();
+            let transcript = session
+                .run(pcm, &RunOptions::default())
+                .expect("transcribe");
+            (transcript.text, started.elapsed().as_secs_f64())
+        };
+        run(&vec![0.0; WARM_UP_SAMPLES]);
+
+        let mut wavs: Vec<_> = std::fs::read_dir(path("HANDY_TEST_WAVS"))
+            .expect("read the folder")
+            .map(|entry| entry.expect("read an entry").path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "wav"))
+            .collect();
+        wavs.sort();
+        println!("audio_s  batch_wait_s  early_wait_s  chunks  words_changed  sentence_ends");
+        for wav in wavs {
+            let pcm = read_wav_samples(&wav).expect("read the recording");
+            let audio = pcm.len() as f64 / 16_000.0;
+            let (whole, batch_wait) = run(&pcm);
+
+            let vad = concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/resources/models/silero-vad-v6.2-F32.gguf"
+            );
+            let mut chunker = Chunker::new(
+                Box::new(move || Ok(Box::new(SileroVad::new(vad, 0.3)?))),
+                Cutting::Early,
+            );
+            let mut texts = Vec::new();
+            // When the engine is free again, on the recording's clock.
+            let mut free_at = 0.0_f64;
+            for frame in pcm.chunks(512) {
+                let chunks = chunker.push(frame);
+                let now = chunker.samples() as f64 / 16_000.0;
+                for chunk in chunks {
+                    let (text, elapsed) = run(&chunk);
+                    texts.push(text);
+                    free_at = free_at.max(now) + elapsed;
+                }
+            }
+            for chunk in chunker.finish() {
+                let (text, elapsed) = run(&chunk);
+                texts.push(text);
+                free_at = free_at.max(audio) + elapsed;
+            }
+            let early = join_transcripts(&texts);
+            let (changed, words) = word_changes(&whole, &early);
+            println!(
+                "{audio:7.1}  {batch_wait:12.2}  {:12.2}  {:6}  {changed:6}/{words:<6}  {:3} -> {}",
+                (free_at - audio).max(0.0),
+                texts.len(),
+                sentence_ends(&whole),
+                sentence_ends(&early),
+            );
         }
     }
 }

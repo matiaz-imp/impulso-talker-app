@@ -26,7 +26,7 @@ el comando `gh` de abajo solo es una comodidad, también sirve el enlace directo
 
 ```bash
 # Sin GitHub CLI (recomendado): enlace directo, no pide cuenta
-curl -fL -o ~/Downloads/ImpulsoTalker.dmg https://github.com/matiaz-imp/impulso-talker-app/releases/latest/download/Impulso.Talker_0.2.0_aarch64.dmg   # Intel: ..._x64.dmg
+curl -fL -o ~/Downloads/ImpulsoTalker.dmg https://github.com/matiaz-imp/impulso-talker-app/releases/latest/download/Impulso.Talker_0.3.0_aarch64.dmg   # Intel: ..._x64.dmg
 ```
 
 ```bash

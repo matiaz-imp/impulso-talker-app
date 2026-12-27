@@ -13,6 +13,7 @@ use super::{
     emit_stream_text, join_chunks, lock_perf, PreviewScript, RunOutcome, RunSetup,
     StreamFinalizeReply, StreamPerf, TranscriptionManager,
 };
+use crate::audio_toolkit::chunking::Cutting;
 use crate::audio_toolkit::OutputLanguageEvidence;
 use crate::engine_supervisor::{EngineError, LoadedInfo, StreamHandle, StreamProgress};
 use crate::settings::{get_settings, AppSettings};
@@ -58,10 +59,15 @@ impl<'a> LiveSession<'a> {
                 let stream = StreamSession::begin(tm, info, &settings, &setup, model_id)?;
                 LiveDecoder::Stream(stream, Box::new(setup))
             }
-            LiveDecode::Chunked => {
-                info!("Live long-form chunking started (model '{}')", model_id);
+            LiveDecode::Chunked | LiveDecode::Early => {
+                let cutting = if mode == LiveDecode::Early {
+                    Cutting::Early
+                } else {
+                    Cutting::Planned
+                };
+                info!("Live {:?} chunking started (model '{}')", cutting, model_id);
                 let backend = settings.vad_backend;
-                LiveDecoder::Chunked(Box::new(ChunkedDecode::new(
+                let chunks = ChunkedDecode::new(
                     tm,
                     tm.engine.cancel_mark(),
                     ChunkSetup::Pending(Box::new(PendingSetup {
@@ -71,7 +77,12 @@ impl<'a> LiveSession<'a> {
                     })),
                     model_id,
                     backend,
-                )))
+                    cutting,
+                );
+                if mode == LiveDecode::Early {
+                    chunks.warm_up();
+                }
+                LiveDecoder::Chunked(Box::new(chunks))
             }
         };
         Some(Self { decoder })
